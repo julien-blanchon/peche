@@ -82,7 +82,17 @@ class PecheProgressTracker:
     def pipeline_context(
         self, total_steps: int, description: str = "Processing Pipeline"
     ):
-        """Context manager for pipeline-level progress."""
+        """
+        Context manager for pipeline-level progress.
+
+        Args:
+            total_steps: The total number of steps in the pipeline.
+            description: The description of the pipeline.
+
+        Yields:
+            PipelineProgressContext: The context for tracking pipeline progress.
+
+        """
         # Clean up any existing state
         self.cleanup()
 
@@ -119,12 +129,20 @@ class PecheProgressTracker:
 
     @contextmanager
     def step_context(self, step: Step, total_rows: int | None = None):
-        """Context manager for step-level progress."""
+        """
+        Context manager for step-level progress.
+
+        Args:
+            step: The step to track progress for.
+            total_rows: The total number of rows to process. If None, the step is vectorized.
+
+        Yields:
+            StepProgressContext: The context for tracking step progress.
+
+        """
         if self.current_step_task is not None:
-            try:
+            with suppress(IndexError, KeyError):
                 self.step_progress.remove_task(self.current_step_task)
-            except (IndexError, KeyError):
-                pass  # Task already removed
 
         # Different progress for different step types
         if total_rows is not None:
@@ -202,27 +220,43 @@ class StepProgressContext:
             pass  # Task already completed or removed
 
 
-# Global progress tracker instance
-_global_progress_tracker: PecheProgressTracker | None = None
+class _ProgressTrackerManager:
+    """Singleton manager for the global progress tracker."""
+
+    def __init__(self):
+        self._tracker: PecheProgressTracker | None = None
+
+    def get_tracker(self) -> PecheProgressTracker:
+        """Get or create the progress tracker."""
+        if self._tracker is None:
+            self._tracker = PecheProgressTracker()
+        return self._tracker
+
+    def set_tracker(self, tracker: PecheProgressTracker | None):
+        """Set the progress tracker."""
+        self._tracker = tracker
+
+    def reset_tracker(self):
+        """Reset the progress tracker (useful for notebooks)."""
+        if self._tracker is not None:
+            self._tracker.cleanup()
+            self._tracker = None
+
+
+# Module-level manager instance
+_manager = _ProgressTrackerManager()
 
 
 def get_progress_tracker() -> PecheProgressTracker:
     """Get or create the global progress tracker."""
-    global _global_progress_tracker
-    if _global_progress_tracker is None:
-        _global_progress_tracker = PecheProgressTracker()
-    return _global_progress_tracker
+    return _manager.get_tracker()
 
 
 def set_progress_tracker(tracker: PecheProgressTracker | None):
     """Set the global progress tracker."""
-    global _global_progress_tracker
-    _global_progress_tracker = tracker
+    _manager.set_tracker(tracker)
 
 
 def reset_progress_tracker():
     """Reset the global progress tracker (useful for notebooks)."""
-    global _global_progress_tracker
-    if _global_progress_tracker is not None:
-        _global_progress_tracker.cleanup()
-        _global_progress_tracker = None
+    _manager.reset_tracker()

@@ -4,6 +4,8 @@ Block system for composing multiple steps into reusable components.
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, override
 
 from rich.console import Console
@@ -18,18 +20,13 @@ if TYPE_CHECKING:
     import polars as pl
 
 
+@dataclass
 class ReprConfig:
     """Global configuration for representation display."""
 
-    def __init__(
-        self,
-        max_depth: int = 3,
-        show_step_details: bool = True,
-        compact_mode: bool = False,
-    ):
-        self.max_depth = max_depth
-        self.show_step_details = show_step_details
-        self.compact_mode = compact_mode
+    max_depth: int = 3
+    show_step_details: bool = True
+    compact_mode: bool = False
 
 
 # Global representation configuration
@@ -125,8 +122,6 @@ class Block(Step):
 
     def _update_template_references(self, template: str, prefix: str) -> str:
         """Update Jinja template references to use prefixed column names."""
-        import re
-
         # Find all Jinja variable references like {{ variable_name }}
         pattern = r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}"
 
@@ -200,13 +195,14 @@ class Block(Step):
                 result.append(step)
         return result
 
-    def transform(self, df: pl.DataFrame) -> pl.DataFrame:
+    def transform(self, df: pl.DataFrame) -> pl.DataFrame:  # noqa: ARG002
         """
         Transform method - should not be called directly.
 
         Blocks are flattened at pipeline level, so this should never execute.
         Raising an error to catch any misuse.
         """
+        # ! Julien: Block should maybe not be a Step?
         msg = (
             f"Block.transform() should not be called directly. "
             f"Block '{self.name}' should be flattened by Pipeline."

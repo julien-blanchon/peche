@@ -5,7 +5,7 @@ Basic transformation steps.
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Literal
+from typing import Any, Literal, override
 
 import numpy as np
 import polars as pl
@@ -33,13 +33,14 @@ class TemplateStep(RowIndependentStep, TemplatingMixin, ErrorRecoveryMixin):
     def operation_type(self) -> Literal["add_column"]:
         return "add_column"
 
+    @override
     def _auto_detect_requires_(self) -> set[str]:
         """Extract variables from Jinja template."""
         return self.extract_template_vars(self.template)
 
     def transform_row(self, row: dict[str, Any]) -> dict[str, Any]:
         """Transform a single row with template rendering."""
-        value = self.render_TemplateStep(self.template, row)
+        value = self.render_template(self.template, row)
         result = row.copy()
         result[self.col] = value
         return result

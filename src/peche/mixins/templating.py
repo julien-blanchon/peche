@@ -11,7 +11,7 @@ from jinja2 import Environment, StrictUndefined, meta
 class HasTemplating(Protocol):
     """Capability for steps that use Jinja templates."""
 
-    def render_TemplateStep(self, template: str, context: dict[str, Any]) -> str: ...
+    def render_template(self, template: str, context: dict[str, Any]) -> str: ...
     def extract_template_vars(self, template: str) -> set[str]: ...
 
 
@@ -23,7 +23,7 @@ class TemplatingMixin:
         self._env = Environment(undefined=StrictUndefined, autoescape=True)
         self._meta = meta
 
-    def render_TemplateStep(self, template: str, context: dict[str, Any]) -> str:
+    def render_template(self, template: str, context: dict[str, Any]) -> str:
         """Render Jinja template with given context."""
         return self._env.from_string(template).render(**context)
 

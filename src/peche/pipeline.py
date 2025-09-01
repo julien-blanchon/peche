@@ -18,7 +18,7 @@ from rich.tree import Tree
 
 from .base import Step
 from .block import Block
-from .progress import get_progress_tracker
+from .progress import get_progress_tracker, reset_progress_tracker
 
 if TYPE_CHECKING:
     from .exceptions import ErrorSummary
@@ -150,9 +150,6 @@ class Pipeline:
 
         current_df = df
         step_results = []
-
-        # Get progress tracker and ensure clean state
-        from .progress import reset_progress_tracker
 
         reset_progress_tracker()  # Ensure clean state for each pipeline run
         progress_tracker = get_progress_tracker()

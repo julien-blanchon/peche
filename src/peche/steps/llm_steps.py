@@ -117,7 +117,7 @@ class LLMJsonStep(
     def transform_row(self, row: dict[str, Any]) -> dict[str, Any]:
         """Transform a single row using LLM."""
         # Create prompt and content
-        prompt = self.render_TemplateStep(self.prompt_template, row)
+        prompt = self.render_template(self.prompt_template, row)
         content = self._create_multimodal_content(prompt, row)
 
         # Process with LLM
@@ -210,7 +210,7 @@ class LLMTextStep(
     def transform_row(self, row: dict[str, Any]) -> dict[str, Any]:
         """Transform a single row using LLM."""
         # Create prompt and content
-        prompt = self.render_TemplateStep(self.prompt_template, row)
+        prompt = self.render_template(self.prompt_template, row)
         content = self._create_multimodal_content(prompt, row)
 
         # Process with LLM

@@ -11,6 +11,7 @@ from typing import Any
 
 import polars as pl
 
+from ..progress import get_progress_tracker
 from .step import Step
 
 
@@ -48,8 +49,6 @@ class RowIndependentStep(Step):
 
     def transform(self, df: pl.DataFrame) -> pl.DataFrame:
         """Transform DataFrame using row-by-row processing with ThreadPoolExecutor."""
-        from ..progress import get_progress_tracker
-
         rows = df.to_dicts()
         results = [None] * len(rows)
         total_rows = len(rows)
@@ -57,43 +56,42 @@ class RowIndependentStep(Step):
         # Get progress tracker
         progress_tracker = get_progress_tracker()
 
-        with progress_tracker.step_context(self, total_rows) as step_context:
-            # Use ThreadPoolExecutor with max_workers (1 for sequential, >1 for parallel)
-            with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
-                # Submit all tasks
-                future_to_idx = {
-                    executor.submit(self.transform_row, row): i
-                    for i, row in enumerate(rows)
-                }
+        with (
+            progress_tracker.step_context(self, total_rows) as step_context,
+            ThreadPoolExecutor(max_workers=self._max_workers) as executor,
+        ):
+            # Submit all tasks
+            future_to_idx = {
+                executor.submit(self.transform_row, row): i
+                for i, row in enumerate(rows)
+            }
 
-                completed_count = 0
-                # Collect results
-                for future in as_completed(future_to_idx):
-                    idx = future_to_idx[future]
-                    row = rows[idx]
+            # Collect results
+            for completed_count, future in enumerate(as_completed(future_to_idx), 1):
+                idx = future_to_idx[future]
+                row = rows[idx]
 
-                    try:
-                        results[idx] = future.result()
-                    except (
-                        ValueError,
-                        KeyError,
-                        TypeError,
-                        pl.PolarsError,
-                        ImportError,
-                        RuntimeError,
-                    ) as e:
-                        if self.continue_on_error:
-                            # Handle error gracefully
-                            failed_row = row.copy()
-                            for col in self.provides:
-                                failed_row[col] = None
-                            results[idx] = failed_row
-                        else:
-                            raise
+                try:
+                    results[idx] = future.result()
+                except (
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    pl.PolarsError,
+                    ImportError,
+                    RuntimeError,
+                ) as e:
+                    if self.continue_on_error:
+                        # Handle error gracefully
+                        failed_row = row.copy()
+                        for col in self.provides:
+                            failed_row[col] = None
+                        results[idx] = failed_row
+                    else:
+                        raise
 
-                    # Update progress
-                    completed_count += 1
-                    step_context.update(completed_count)
+                # Update progress
+                step_context.update(completed_count)
 
         return pl.DataFrame(results)
 
@@ -112,8 +110,6 @@ class DataFrameOperationStep(Step):
 
     def transform(self, df: pl.DataFrame) -> pl.DataFrame:
         """Transform DataFrame with progress tracking for vectorized operations."""
-        from ..progress import get_progress_tracker
-
         progress_tracker = get_progress_tracker()
 
         with progress_tracker.step_context(self, None) as step_context:

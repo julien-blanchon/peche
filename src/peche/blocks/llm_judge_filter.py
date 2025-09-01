@@ -23,9 +23,9 @@ def llm_judge_filter(
     flatten: bool = True,
     **llm_kwargs: Any,
 ) -> Block:
-        """
+    """
     Create a block that judges content with LLM and filters by threshold.
-    
+
     Args:
         col: Column prefix for this block's outputs
         prompt_template: Jinja template for the judgment prompt
@@ -37,7 +37,7 @@ def llm_judge_filter(
         temperature: LLM temperature (default: 0.0 for consistency)
         flatten: Whether to flatten the judgment output (default: True)
         **llm_kwargs: Additional arguments for LLMJsonStep
-    
+
     Returns:
         Block containing LLM judgment + filtering steps
 
@@ -84,7 +84,10 @@ def llm_judge_filter(
         # Use struct field access (will be prefixed)
         judgment_col = "judgment"  # Will become {col}_judgment
         filter_step = FilterWhereStep(
-            predicate=lambda df: df[f"{col}_{judgment_col}"].struct.field(threshold_field) >= threshold,
+            predicate=lambda df: df[f"{col}_{judgment_col}"].struct.field(
+                threshold_field
+            )
+            >= threshold,
             requires={f"{col}_{judgment_col}"},
             name=f"filter_{judgment_col}.{threshold_field}_ge_{threshold}",
             description=f"Filter by {threshold_field} >= {threshold}",

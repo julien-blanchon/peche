@@ -75,7 +75,7 @@ from peche.mixins import LLMClientMixin, TemplatingMixin
 
 class MyLLMStep(RowIndependentStep, LLMClientMixin, TemplatingMixin):
     def transform_row(self, row: dict) -> dict:
-        prompt = self.render_TemplateStep(self.template, row)
+        prompt = self.render_template(self.template, row)
         client = self.get_llm_client()
         # ... LLM processing
         return row
