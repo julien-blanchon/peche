@@ -175,12 +175,12 @@ class PecheProgressTracker:
 
     def advance_pipeline(self, amount: int = 1):
         """Advance pipeline progress."""
-        if self.pipeline_task:
+        if self.pipeline_task is not None:
             self.pipeline_progress.advance(self.pipeline_task, amount)
 
     def update_step_description(self, description: str):
         """Update current step description."""
-        if self.current_step_task:
+        if self.current_step_task is not None:
             self.step_progress.update(self.current_step_task, description=description)
 
 

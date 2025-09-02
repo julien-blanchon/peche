@@ -16,8 +16,7 @@ class HasErrorRecovery(Protocol):
 class ErrorRecoveryMixin:
     """Concrete implementation of error recovery capability."""
 
-    def __init__(self, *args, continue_on_error: bool = True, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, continue_on_error: bool = True):
         self.continue_on_error = continue_on_error
 
     def handle_error(self, error: Exception, context: dict[str, Any]) -> dict[str, Any]:  # noqa: ARG002

@@ -4,10 +4,10 @@ Block system for composing multiple steps into reusable components.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, override
+from typing import TYPE_CHECKING, Any, Literal, override
 
+import polars as pl
 from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
@@ -16,8 +16,6 @@ from .base import Step
 
 if TYPE_CHECKING:
     from typing import Self
-
-    import polars as pl
 
 
 @dataclass
@@ -44,28 +42,25 @@ class Block(Step):
 
     def __init__(
         self,
-        col: str,  # Column prefix for all outputs from this block
+        name: str,  # Name of this block
         steps: list[Step | Block],
         description: str | None = None,
-        public_columns: set[str] | None = None,
         emoji: str = "📦",
         **kwargs,
     ):
         """
-        Initialize a Block with column prefix and steps.
+        Initialize a Block with steps.
 
         Args:
-            col: Column prefix for all outputs from this block
+            name: Name of this block (for display purposes)
             steps: List of steps (can include other blocks)
             description: Human-readable description of what this block does
-            public_columns: Which output columns to expose (None = expose all)
             emoji: Emoji for display (defaults to 📦)
             **kwargs: Additional Step parameters
 
         """
-        self.col = col
-        self.steps = self._prefix_steps(steps, col)
-        self.public_columns = public_columns
+        self.name = name
+        self.steps = steps
 
         # Compute requires/provides from contained steps
         requires, provides = self._compute_interface()
@@ -74,65 +69,12 @@ class Block(Step):
         self._computed_provides = provides
 
         super().__init__(
-            col=col,
+            col=None,  # Blocks don't produce a single column
             requires=requires,
             emoji=emoji,
             description=description,
             **kwargs,
         )
-
-    def _prefix_steps(
-        self, steps: list[Step | Block], prefix: str
-    ) -> list[Step | Block]:
-        """Prefix all step columns with the block prefix and update template references."""
-        prefixed_steps = []
-
-        for step in steps:
-            if isinstance(step, Block):
-                # For nested blocks, prefix their col parameter
-                if not step.col.startswith(f"{prefix}_"):
-                    step.col = f"{prefix}_{step.col}"
-                prefixed_steps.append(step)
-            else:
-                # For regular steps, prefix their col if they have one
-                if step.col and not step.col.startswith(f"{prefix}_"):
-                    # Update template references if it's a TemplateStep
-                    if hasattr(step, "template"):
-                        step.template = self._update_template_references(
-                            step.template, prefix
-                        )
-
-                    # Update requires to include prefixed columns
-                    updated_requires = set()
-                    for req in step.requires:
-                        # If the required column will be provided by this block, prefix it
-                        if any(
-                            s.col == req for s in steps if hasattr(s, "col") and s.col
-                        ):
-                            updated_requires.add(f"{prefix}_{req}")
-                        else:
-                            updated_requires.add(req)
-                    step.requires = updated_requires
-
-                    # Prefix the step's column
-                    step.col = f"{prefix}_{step.col}"
-                prefixed_steps.append(step)
-
-        return prefixed_steps
-
-    def _update_template_references(self, template: str, prefix: str) -> str:
-        """Update Jinja template references to use prefixed column names."""
-        # Find all Jinja variable references like {{ variable_name }}
-        pattern = r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}"
-
-        def replace_var(match):
-            var_name = match.group(1).strip()
-            # Only prefix if it looks like it should be prefixed (not built-in vars like 'id')
-            if var_name not in {"id", "index"} and not var_name.startswith(prefix):
-                return f"{{{{ {prefix}_{var_name} }}}}"
-            return match.group(0)
-
-        return re.sub(pattern, replace_var, template)
 
     def _compute_interface(self) -> tuple[set[str], set[str]]:
         """Compute the external interface (requires/provides) for this block."""
@@ -147,42 +89,33 @@ class Block(Step):
         # External requires = what we need but don't provide internally
         external_requires = all_requires - all_provides
 
-        # External provides = what we provide externally
-        if self.public_columns is not None:
-            # Only expose specified columns
-            external_provides = self.public_columns & all_provides
-        else:
-            # Expose all outputs
-            external_provides = all_provides
+        # External provides = what we provide
+        external_provides = all_provides
 
         return external_requires, external_provides
 
     @override
     def _compute_provides(self) -> set[str]:
-        """Override to return our computed provides - called by parent __init__."""
-        return getattr(self, "_computed_provides", set())
-
-    @override
-    def _default_description(self) -> str:
-        """Generate default description for block."""
-        return f"Process {self.col} data"
+        """Return the computed provides set."""
+        return self._computed_provides
 
     @property
     def operation_type(self) -> Literal["add_column", "filter_rows", "multiply_rows"]:
-        """Determine operation type based on contained steps."""
-        # Simple heuristic: if any step multiplies rows, block multiplies rows
-        # If any step filters rows, block filters rows
-        # Otherwise, block adds columns
+        """Infer operation type from contained steps."""
+        # If any step filters rows, the block filters rows
+        for step in self.steps:
+            if hasattr(step, "operation_type") and step.operation_type == "filter_rows":
+                return "filter_rows"
 
-        has_multiply = any(
-            step.operation_type == "multiply_rows" for step in self.steps
-        )
-        has_filter = any(step.operation_type == "filter_rows" for step in self.steps)
+        # If any step multiplies rows, the block multiplies rows
+        for step in self.steps:
+            if (
+                hasattr(step, "operation_type")
+                and step.operation_type == "multiply_rows"
+            ):
+                return "multiply_rows"
 
-        if has_multiply:
-            return "multiply_rows"
-        if has_filter:
-            return "filter_rows"
+        # Default to add_column
         return "add_column"
 
     def flatten(self) -> list[Step]:
@@ -195,87 +128,123 @@ class Block(Step):
                 result.append(step)
         return result
 
-    def transform(self, df: pl.DataFrame) -> pl.DataFrame:  # noqa: ARG002
-        """
-        Transform method - should not be called directly.
-
-        Blocks are flattened at pipeline level, so this should never execute.
-        Raising an error to catch any misuse.
-        """
-        # ! Julien: Block should maybe not be a Step?
-        msg = (
-            f"Block.transform() should not be called directly. "
-            f"Block '{self.name}' should be flattened by Pipeline."
-        )
-        raise RuntimeError(msg)
-
-    def parallel(self, max_workers: int) -> Self:
-        """Enable parallelization for all parallelizable steps in this block."""
+    def parallel(self, workers: int = 4) -> Self:
+        """Enable parallel execution for all contained steps that support it."""
         for step in self.steps:
             if hasattr(step, "parallel"):
-                step.parallel(max_workers)
+                step.parallel(workers)
         return self
 
-    def __repr__(self, depth: int = 0) -> str:
-        """Rich representation with configurable nesting depth using Rich Tree."""
-        # Check if we've reached max depth
-        if depth >= PECHE_REPR_CONFIG.max_depth:
-            step_count = len(self.flatten())  # Count flattened steps
-            req_str = f"req:{sorted(self.requires)}" if self.requires else "req:[]"
-            prov_str = f"prov:{sorted(self.provides)}" if self.provides else "prov:[]"
-            return (
-                f"📦 Block({self.col}) [+{step_count} steps] ({req_str} → {prov_str})"
-            )
+    def peek(
+        self,
+        data: pl.DataFrame | dict[str, Any] | list[dict[str, Any]],
+        return_new_only: bool = False,
+        print_results: bool = False,
+        only_print_new: bool = False,
+    ) -> pl.DataFrame | dict[str, Any] | list[dict[str, Any]]:
+        """
+        Quick test of block transformation by running flattened steps sequentially.
 
-        # Create Rich Tree representation
-        req_str = f"req:{sorted(self.requires)}" if self.requires else "req:[]"
-        prov_str = f"prov:{sorted(self.provides)}" if self.provides else "prov:[]"
+        Args:
+            data: Input data - DataFrame, single row dict, or list of row dicts
+            return_new_only: If True, return only the new columns added by this block
+            print_results: If True, print the results with rich formatting
+            only_print_new: If True, print only new columns (independent of return_new_only)
 
-        # Create block header
-        block_text = Text()
-        block_text.append("📦 ", style="")
-        block_text.append(f"Block({self.col})", style="bold magenta")
-        block_text.append(f" ({req_str} → {prov_str})", style="dim")
+        Returns:
+            Transformed data in the same format as input, optionally filtered to new columns only
 
-        tree = Tree(block_text, guide_style="bright_blue")
+        """
+        # Convert input to DataFrame for processing
+        if isinstance(data, dict):
+            current_df = pl.DataFrame([data])
+        elif isinstance(data, list):
+            current_df = pl.DataFrame(data)
+        else:
+            current_df = data
 
-        for step in self.steps:
-            if isinstance(step, Block):
-                # Recursive block representation - create subtree
-                nested_text = Text()
-                nested_text.append("📦 ", style="")
-                nested_text.append(f"Block({step.col})", style="bold magenta")
-                if step.provides:
-                    nested_text.append(f" → [{step.col}_*]", style="green")
-                tree.add(nested_text, style="magenta")
-            # Regular step representation
-            elif PECHE_REPR_CONFIG.show_step_details:
-                req_str = f"req:{sorted(step.requires)}" if step.requires else ""
-                prov_str = f"prov:{sorted(step.provides)}" if step.provides else ""
+        # Run flattened steps sequentially without progress tracking
+        flattened_steps = self.flatten()
+        for step in flattened_steps:
+            current_df = step.peek(
+                current_df,
+                return_new_only=False,
+                print_results=print_results,
+                only_print_new=only_print_new,
+            )  # Always get full data between steps
 
-                step_text = Text()
-                step_text.append(f"{step.emoji} ", style="")
-                step_text.append(step.description, style="bold white")
-                if prov_str:
-                    step_text.append(" → ", style="dim")
-                    step_text.append(", ".join(sorted(step.provides)), style="yellow")
-                if req_str:
-                    step_text.append(f" ({req_str})", style="dim")
+        # Filter to new columns if requested
+        if return_new_only and self.provides:
+            current_df = current_df.select(sorted(self.provides))
 
-                tree.add(step_text, style="white")
-            else:
-                step_text = Text()
-                step_text.append(f"{step.emoji} ", style="")
-                step_text.append(step.description, style="bold white")
-                tree.add(step_text, style="white")
+        # Convert back to original format
+        if isinstance(data, dict):
+            return current_df.to_dicts()[0]
+        if isinstance(data, list):
+            return current_df.to_dicts()
+        return current_df
 
-        # Render the tree to a string
+    def transform(self, df: pl.DataFrame) -> pl.DataFrame:  # noqa: ARG002
+        """
+        Blocks should not be called directly - they should be flattened first.
+        This is a safety method that raises an error.
+        """
+        msg = "Block.transform() should not be called directly. Use Pipeline to flatten blocks first."
+        raise RuntimeError(msg)
+
+    def _build_repr_tree(self, max_depth: int = 3, current_depth: int = 0) -> Tree:
+        """Build a rich Tree representation of this block."""
+        # Create the block node
+        req_str = f"req:{sorted(self.requires)}" if self.requires else ""
+        prov_str = f"prov:{sorted(self.provides)}" if self.provides else ""
+        details = []
+        if req_str:
+            details.append(req_str)
+        if prov_str:
+            details.append(prov_str)
+        detail_str = f" ({' → '.join(details)})" if details else ""
+
+        block_label = f"{self.emoji} Block({self.name}){detail_str}"
+        tree = Tree(Text(block_label, style="bold blue"))
+
+        # Add steps as children if we haven't reached max depth
+        if current_depth < max_depth:
+            for step in self.steps:
+                if isinstance(step, Block):
+                    # Recursively build subtree for nested blocks
+                    subtree = step._build_repr_tree(max_depth, current_depth + 1)
+                    tree.add(subtree)
+                else:
+                    # Add regular step
+                    step_req = f"req:{sorted(step.requires)}" if step.requires else ""
+                    step_prov = f"prov:{sorted(step.provides)}" if step.provides else ""
+                    step_details = []
+                    if step_req:
+                        step_details.append(step_req)
+                    if step_prov:
+                        step_details.append(step_prov)
+                    step_detail_str = (
+                        f" ({' → '.join(step_details)})" if step_details else ""
+                    )
+
+                    step_label = (
+                        f"{step.emoji} {step.__class__.__name__}{step_detail_str}"
+                    )
+                    tree.add(Text(step_label, style="cyan"))
+        else:
+            # Add placeholder for truncated content
+            remaining_steps = len(self.steps)
+            tree.add(Text(f"[+{remaining_steps} steps]", style="dim"))
+
+        return tree
+
+    def __repr__(self) -> str:
+        """Return a string representation of the block."""
         console = Console(file=None, width=80)
+        tree = self._build_repr_tree(max_depth=PECHE_REPR_CONFIG.max_depth)
+
+        # Capture the tree output
         with console.capture() as capture:
             console.print(tree)
 
-        return capture.get().rstrip()
-
-    def __str__(self) -> str:
-        """Simple string representation."""
-        return f"Block({self.col}, {len(self.steps)} steps)"
+        return capture.get().strip()

@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, override
 
-import numpy as np
 import polars as pl
 from dotenv import load_dotenv
 
@@ -52,7 +51,9 @@ class FalMediaGenerateStep(RowIndependentStep, TemplatingMixin, ErrorRecoveryMix
 
         # Initialize mixins
         TemplatingMixin.__init__(self)
-        ErrorRecoveryMixin.__init__(self, **kwargs)
+        ErrorRecoveryMixin.__init__(
+            self, continue_on_error=kwargs.get("continue_on_error", True)
+        )
 
         super().__init__(
             col=col, requires=requires, emoji=self._get_model_emoji(model), **kwargs
@@ -127,7 +128,7 @@ class MapGenerateStep(DataFrameOperationStep):
     def __init__(
         self,
         col: str,
-        fn: Callable[[pl.DataFrame], pl.Series | list | np.ndarray],
+        fn: Callable[[pl.DataFrame], pl.Series | list],
         requires: set[str] | None = None,
         **kwargs,
     ):
@@ -146,7 +147,7 @@ class MapGenerateStep(DataFrameOperationStep):
         # Convert result to Series if needed
         if isinstance(result, pl.Series):
             series = result
-        elif isinstance(result, (list, np.ndarray)):
+        elif isinstance(result, list):
             series = pl.Series(self.col, result)
         elif hasattr(result, "to_list"):
             # Handle Polars expressions by converting to list first
@@ -159,6 +160,35 @@ class MapGenerateStep(DataFrameOperationStep):
             series = pl.Series(self.col, [result] * len(df))
 
         return df.with_columns(series.alias(self.col))
+
+
+class RowMapStep(RowIndependentStep, ErrorRecoveryMixin):
+    """Generate single column by applying function to each row independently."""
+
+    def __init__(
+        self,
+        col: str,
+        fn: Callable[[dict[str, Any]], Any],
+        requires: set[str] | None = None,
+        **kwargs,
+    ):
+        # Initialize mixins
+        ErrorRecoveryMixin.__init__(
+            self, continue_on_error=kwargs.get("continue_on_error", True)
+        )
+
+        super().__init__(col=col, requires=requires, emoji="🔄", **kwargs)
+        self.fn = fn
+
+    @property
+    def operation_type(self) -> Literal["add_column"]:
+        return "add_column"
+
+    def transform_row(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Transform a single row using the provided function."""
+        result = row.copy()
+        result[self.col] = self.fn(row)
+        return result
 
 
 class MapGenerateMultiStep(DataFrameOperationStep):

@@ -9,7 +9,7 @@ import random
 from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import polars as pl
 from rich.console import Console
@@ -18,6 +18,7 @@ from rich.tree import Tree
 
 from .base import Step
 from .block import Block
+from .context import set_pipeline_context
 from .progress import get_progress_tracker, reset_progress_tracker
 
 if TYPE_CHECKING:
@@ -154,6 +155,9 @@ class Pipeline:
         reset_progress_tracker()  # Ensure clean state for each pipeline run
         progress_tracker = get_progress_tracker()
 
+        # Set pipeline context for steps to access
+        set_pipeline_context(self.seed)
+
         # Use advanced progress tracking
         with progress_tracker.pipeline_context(
             len(self.steps), "🎣 Processing Pipeline"
@@ -196,6 +200,64 @@ class Pipeline:
             step_results=step_results,
             error_summary=error_summary,
         )
+
+    def peek(
+        self,
+        data: pl.DataFrame | dict[str, Any] | list[dict[str, Any]],
+        steps: int | None = None,
+        return_new_only: bool = False,
+        print_results: bool = False,
+        only_print_new: bool = False,
+    ) -> pl.DataFrame | dict[str, Any] | list[dict[str, Any]]:
+        """
+        Quick test of pipeline or partial pipeline without progress tracking.
+
+        Args:
+            data: Input data - DataFrame, single row dict, or list of row dicts
+            steps: Number of steps to run (None = all steps)
+            return_new_only: If True, return only columns added by the executed steps
+            print_results: If True, print the results with rich formatting
+            only_print_new: If True, print only new columns (independent of return_new_only)
+
+        Returns:
+            Transformed data in the same format as input, optionally filtered to new columns only
+
+        """
+        # Convert input to DataFrame for processing
+        if isinstance(data, dict):
+            current_df = pl.DataFrame([data])
+        elif isinstance(data, list):
+            current_df = pl.DataFrame(data)
+        else:
+            current_df = data
+
+        # Determine which steps to run
+        steps_to_run = self.steps[:steps] if steps is not None else self.steps
+
+        # Track original columns if return_new_only is requested
+        original_columns = set(current_df.columns) if return_new_only else set()
+
+        # Run steps sequentially using their peek methods (no progress tracking)
+        for step in steps_to_run:
+            current_df = step.peek(
+                current_df,
+                return_new_only=False,
+                print_results=print_results,
+                only_print_new=only_print_new,
+            )  # Always get full data between steps
+
+        # Filter to new columns if requested
+        if return_new_only:
+            new_columns = set(current_df.columns) - original_columns
+            if new_columns:
+                current_df = current_df.select(sorted(new_columns))
+
+        # Convert back to original format
+        if isinstance(data, dict):
+            return current_df.to_dicts()[0]
+        if isinstance(data, list):
+            return current_df.to_dicts()
+        return current_df
 
     def resume(self, result: PipelineResult) -> PipelineResult:
         """Resume pipeline from a previous partial result."""
@@ -254,10 +316,10 @@ class Pipeline:
         for step in original_steps:
             if isinstance(step, Block):
                 # Create block node with styling
-                outputs = f"{step.col}_*" if step.provides else "no outputs"
+                outputs = ", ".join(sorted(step.provides)) if step.provides else "∅"
                 block_text = Text()
                 block_text.append(f"{step.emoji} ", style="")
-                block_text.append(step.description, style="bold magenta")
+                block_text.append(f"Block({step.name})", style="bold magenta")
                 block_text.append(" → ", style="dim")
                 block_text.append(f"[{outputs}]", style="green")
 
@@ -268,11 +330,15 @@ class Pipeline:
                     if isinstance(substep, Block):
                         # Nested block
                         nested_outputs = (
-                            f"{substep.col}_*" if substep.provides else "no outputs"
+                            ", ".join(sorted(substep.provides))
+                            if substep.provides
+                            else "∅"
                         )
                         nested_text = Text()
                         nested_text.append(f"{substep.emoji} ", style="")
-                        nested_text.append(substep.description, style="bold magenta")
+                        nested_text.append(
+                            f"Block({substep.name})", style="bold magenta"
+                        )
                         nested_text.append(" → ", style="dim")
                         nested_text.append(f"[{nested_outputs}]", style="green")
 
@@ -282,11 +348,11 @@ class Pipeline:
                         step_outputs = (
                             ", ".join(sorted(substep.provides))
                             if substep.provides
-                            else "no outputs"
+                            else "∅"
                         )
                         step_text = Text()
                         step_text.append(f"{substep.emoji} ", style="")
-                        step_text.append(substep.description, style="bold white")
+                        step_text.append(substep.__class__.__name__, style="bold white")
                         step_text.append(" → ", style="dim")
                         step_text.append(step_outputs, style="yellow")
 
@@ -294,11 +360,11 @@ class Pipeline:
             else:
                 # Individual step
                 step_outputs = (
-                    ", ".join(sorted(step.provides)) if step.provides else "no outputs"
+                    ", ".join(sorted(step.provides)) if step.provides else "∅"
                 )
                 step_text = Text()
                 step_text.append(f"{step.emoji} ", style="")
-                step_text.append(step.description, style="bold white")
+                step_text.append(step.__class__.__name__, style="bold white")
                 step_text.append(" → ", style="dim")
                 step_text.append(step_outputs, style="yellow")
 

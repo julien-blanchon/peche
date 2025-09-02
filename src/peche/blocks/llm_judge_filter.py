@@ -1,18 +1,21 @@
 """
-LLM Judge + Filter block - common pattern for scoring and filtering content.
+LLM Judge Filter Block - Combines LLM judgment with filtering based on score.
 """
 
-from typing import Any
+from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import TYPE_CHECKING, Any
 
 from ..block import Block
 from ..steps import LLMJsonStep
 from ..steps.filter_steps import FilterWhereStep
 
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+
 
 def llm_judge_filter(
-    col: str,
+    judge_col: str,
     prompt_template: str,
     judge_model: type[BaseModel],
     threshold: float = 0.5,
@@ -24,43 +27,42 @@ def llm_judge_filter(
     **llm_kwargs: Any,
 ) -> Block:
     """
-    Create a block that judges content with LLM and filters by threshold.
+    Create a block that judges content with an LLM and filters based on the score.
 
     Args:
-        col: Column prefix for this block's outputs
-        prompt_template: Jinja template for the judgment prompt
-        judge_model: Pydantic model for structured judgment output
-        threshold: Minimum score to keep rows (default: 0.5)
-        threshold_field: Field in the judge_model containing the score (default: "score")
-        description: Description of what this block does
-        requires: Additional column requirements
-        temperature: LLM temperature (default: 0.0 for consistency)
-        flatten: Whether to flatten the judgment output (default: True)
-        **llm_kwargs: Additional arguments for LLMJsonStep
+        judge_col: Column name for the judgment result
+        prompt_template: Jinja template for the LLM prompt
+        judge_model: Pydantic model for structured LLM response
+        threshold: Minimum score to pass the filter
+        threshold_field: Field name in the judge_model containing the score
+        description: Optional description for the block
+        requires: Required columns for the prompt template
+        temperature: LLM temperature setting
+        flatten: Whether to flatten the structured response
+        **llm_kwargs: Additional arguments for the LLM step
 
     Returns:
-        Block containing LLM judgment + filtering steps
+        Block containing LLM judgment and filtering steps
 
     Example:
         ```python
-        from pydantic import BaseModel
-
-        class ContentJudgment(BaseModel):
-            score: float  # 0-10 rating
-            reason: str   # Why this score
+        class QualityJudgment(BaseModel):
+            score: float = Field(description="Quality score 0-10")
+            reason: str = Field(description="Reasoning for the score")
 
         block = llm_judge_filter(
-            col="quality",
-            prompt_template="Rate this content (0-10): {{content}}",
-            judge_model=ContentJudgment,
-            threshold=7.0,
+            judge_col="quality",
+            prompt_template="Rate this content: {{content}}",
+            judge_model=QualityJudgment,
+            threshold=5.0,
+            requires={"content"}
         )
         ```
 
     """
-    # Create LLM judgment step (will be prefixed by Block)
+    # Create LLM judgment step
     llm_step = LLMJsonStep(
-        col="judgment",  # Will become {col}_judgment
+        col=judge_col,
         prompt_template=prompt_template,
         response_model=judge_model,
         requires=requires,
@@ -72,29 +74,26 @@ def llm_judge_filter(
 
     # Create filter step based on flatten setting
     if flatten:
-        # Use flattened score column (will be prefixed)
-        score_col = f"judgment_{threshold_field}"  # Will become {col}_judgment_{threshold_field}
+        # Use flattened score column
+        score_col = f"{judge_col}_{threshold_field}"
         filter_step = FilterWhereStep(
-            predicate=lambda df: df[f"{col}_{score_col}"] >= threshold,
-            requires={f"{col}_{score_col}"},
+            predicate=lambda df: df[score_col] >= threshold,
+            requires={score_col},
             name=f"filter_{score_col}_ge_{threshold}",
             description=f"Filter by {threshold_field} >= {threshold}",
         )
     else:
-        # Use struct field access (will be prefixed)
-        judgment_col = "judgment"  # Will become {col}_judgment
+        # Use struct field access
         filter_step = FilterWhereStep(
-            predicate=lambda df: df[f"{col}_{judgment_col}"].struct.field(
-                threshold_field
-            )
+            predicate=lambda df: df[judge_col].struct.field(threshold_field)
             >= threshold,
-            requires={f"{col}_{judgment_col}"},
-            name=f"filter_{judgment_col}.{threshold_field}_ge_{threshold}",
+            requires={judge_col},
+            name=f"filter_{judge_col}_{threshold_field}_ge_{threshold}",
             description=f"Filter by {threshold_field} >= {threshold}",
         )
 
     return Block(
-        col=col,
+        name=f"llm_judge_filter_{judge_col}",
         steps=[llm_step, filter_step],
         description=description or f"Judge and filter content by {threshold_field}",
         emoji="🧪",

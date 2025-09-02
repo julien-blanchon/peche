@@ -43,23 +43,18 @@ class TestBlockBasics:
         assert block.provides == {"greeting", "length"}  # All outputs
         assert block.operation_type == "add_column"
 
-    def test_block_public_columns(self):
-        """Test block with limited public columns."""
+    def test_block_provides_all_columns(self):
+        """Test that block provides all columns from contained steps."""
         steps = [
             TemplateStep("greeting", "Hello {{name}}!", requires={"name"}),
             AddExprStep("length", pl.col("greeting").str.len_chars()),
             TemplateStep("summary", "{{greeting}} ({{length}} chars)"),
         ]
 
-        block = Block(
-            "greeting_block",
-            steps,
-            public_columns={"greeting", "summary"},  # Hide length
-        )
+        block = Block("greeting_block", steps)
 
         assert block.requires == {"name"}
-        assert block.provides == {"greeting", "summary"}  # Only public columns
-        assert "length" not in block.provides
+        assert block.provides == {"greeting", "length", "summary"}  # All columns
 
     def test_block_flattening(self):
         """Test block flattening into individual steps."""

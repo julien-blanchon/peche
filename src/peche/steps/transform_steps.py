@@ -11,6 +11,7 @@ import numpy as np
 import polars as pl
 
 from ..base import DataFrameOperationStep, RowIndependentStep
+from ..context import get_pipeline_seed
 from ..mixins import ErrorRecoveryMixin, TemplatingMixin
 
 
@@ -88,8 +89,9 @@ class SampleCategoryStep(RowIndependentStep, ErrorRecoveryMixin):
         """Transform a single row with sampling."""
         # Use row id for deterministic sampling
         row_id = row.get("id", 0)
-        # Use a fixed seed for now - deterministic behavior will work within same pipeline
-        pipeline_seed = 42  # TODO: Pass from pipeline context
+        # Get the actual pipeline seed from context
+        pipeline_seed = get_pipeline_seed()
+
         rng = self._seed_for(pipeline_seed, row_id)
 
         if self.weights:

@@ -41,6 +41,7 @@ from .steps import (
     LLMTextStep,
     MapGenerateMultiStep,
     MapGenerateStep,
+    RowMapStep,
     SampleCategoryStep,
     TemplateStep,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "PipelineResult",
     "ReprConfig",
     "RowIndependentStep",
+    "RowMapStep",
     "SampleCategoryStep",
     "Step",
     "StepExecutionError",

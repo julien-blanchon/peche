@@ -12,7 +12,6 @@ from src.peche import (
     JudgeFilterStep,
     LLMJsonStep,
     Pipeline,
-    # Backward compatibility
     SampleCategoryStep,
     TemplateStep,
     seed,

@@ -38,7 +38,9 @@ class LLMJsonStep(
         # Initialize mixins
         LLMClientMixin.__init__(self)
         TemplatingMixin.__init__(self)
-        ErrorRecoveryMixin.__init__(self, **kwargs)
+        ErrorRecoveryMixin.__init__(
+            self, continue_on_error=kwargs.get("continue_on_error", True)
+        )
 
         super().__init__(col=col, requires=requires, emoji="🤖", **kwargs)
 
@@ -172,7 +174,9 @@ class LLMTextStep(
         # Initialize mixins
         LLMClientMixin.__init__(self)
         TemplatingMixin.__init__(self)
-        ErrorRecoveryMixin.__init__(self, **kwargs)
+        ErrorRecoveryMixin.__init__(
+            self, continue_on_error=kwargs.get("continue_on_error", True)
+        )
 
         super().__init__(col=col, requires=requires, emoji="✍️", **kwargs)
 

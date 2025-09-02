@@ -3,7 +3,12 @@ Step implementations using the new architecture.
 """
 
 from .composite_steps import JudgeFilterStep
-from .external_steps import FalMediaGenerateStep, MapGenerateMultiStep, MapGenerateStep
+from .external_steps import (
+    FalMediaGenerateStep,
+    MapGenerateMultiStep,
+    MapGenerateStep,
+    RowMapStep,
+)
 from .filter_steps import FilterWhereStep
 from .generation_steps import CrossWithStep, ExpandByStep
 from .llm_steps import LLMJsonStep, LLMTextStep
@@ -20,6 +25,7 @@ __all__ = [
     "LLMTextStep",
     "MapGenerateMultiStep",
     "MapGenerateStep",
+    "RowMapStep",
     "SampleCategoryStep",
     "TemplateStep",
 ]
